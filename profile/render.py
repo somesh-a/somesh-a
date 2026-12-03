@@ -3,11 +3,14 @@
 Animated GitHub Profile SVG Card Renderer for Someshwaran Arumugam (@somesh-a).
 
 Features:
+- Embeds optimized local portrait (profile/assets/avatar.jpg) as a base64 data URI
+  with animated multi-color bezel rings in header.svg and intro-chat.svg.
 - Queries GitHub GraphQL API using GITHUB_TOKEN for live profile metrics.
 - Falls back cleanly to clearly labelled sample data when no token is available.
 - Embeds per-card subsetted WOFF2 fonts (Space Grotesk, Inter, JetBrains Mono)
   using fontTools + brotli so SVGs render identically inside GitHub's camo proxy.
-- Supports STATIC=1 (env var or --static flag) and @media (prefers-reduced-motion: reduce).
+- Full GPU-friendly SVG/CSS animations across all cards, with STATIC=1 and
+  @media (prefers-reduced-motion: reduce) support.
 """
 
 from __future__ import annotations
@@ -38,6 +41,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 PROFILE_DIR = Path(__file__).resolve().parent
 CARDS_DIR = PROFILE_DIR / "cards"
 FONTS_DIR = PROFILE_DIR / "fonts"
+ASSETS_DIR = PROFILE_DIR / "assets"
+AVATAR_PATH = ASSETS_DIR / "avatar.jpg"
 ICONS_PATH = PROFILE_DIR / "icons.json"
 
 PALETTE = {
@@ -289,6 +294,15 @@ def load_icons() -> dict[str, Any]:
         return json.load(fh)
 
 
+def load_avatar_data_uri() -> str:
+    """Load profile/assets/avatar.jpg as a base64 JPEG data URI for SVG embedding."""
+    if not AVATAR_PATH.exists():
+        return ""
+    raw = AVATAR_PATH.read_bytes()
+    b64 = base64.b64encode(raw).decode("ascii")
+    return f"data:image/jpeg;base64,{b64}"
+
+
 def render_icon(paths: list[str], x: float, y: float, size: float, color: str) -> str:
     """Render a 24x24 vector icon scaled and positioned at (x, y)."""
     scale = size / 24.0
@@ -320,7 +334,6 @@ class FontEmbedder:
             return ""
         plain = re.sub(r"<[^>]+>", " ", svg_body)
         plain = html.unescape(plain)
-        # Always keep ASCII digits, punctuation, and basic symbols for safe rendering
         chars = "".join(
             sorted(set(plain + "0123456789%+-.,:/@()[]·—–&|# "))
         )
@@ -365,7 +378,6 @@ def build_sample_github_data(username: str, reason: str) -> dict[str, Any]:
     """Generate clearly labelled sample data when GITHUB_TOKEN is unavailable."""
     today = dt.date.today()
     start = today - dt.timedelta(days=364)
-    # Align start to Sunday so weeks match GitHub's 7-row contribution grid
     start = start - dt.timedelta(days=(start.weekday() + 1) % 7)
     weeks: list[dict[str, Any]] = []
     cur = start
@@ -375,7 +387,6 @@ def build_sample_github_data(username: str, reason: str) -> dict[str, Any]:
         for wd in range(7):
             if cur > today:
                 break
-            # Deterministic wave pattern for visual preview
             wave = (
                 math.sin(idx * 0.27)
                 + math.cos(idx * 0.11 + wd * 0.7)
@@ -462,7 +473,6 @@ def compute_streaks(days: list[dict[str, Any]]) -> tuple[int, str, int, str]:
         else:
             run_len = 0
 
-    # Current streak: allow today to be 0 if yesterday had activity
     cur_len = 0
     cur_end = ""
     cur_start = ""
@@ -681,42 +691,60 @@ def status_pill(x: float, y: float, is_sample: bool, live_label: str = "GRAPHQL 
     )
 
 
-def render_header(embedder: FontEmbedder, static: bool) -> str:
-    w, h = 900, 260
-    # Subtle background dot grid
+def render_header(
+    avatar_uri: str, embedder: FontEmbedder, static: bool
+) -> str:
+    w, h = 900, 268
     dots = []
-    for gx in range(560, 868, 22):
-        for gy in range(34, 232, 22):
+    for gx in range(554, 868, 22):
+        for gy in range(34, 236, 22):
             dots.append(
                 f'<circle cx="{gx}" cy="{gy}" r="1.1" fill="{PALETTE["border"]}"/>'
             )
 
-    # Neural constellation nodes on the right
-    nodes = [
-        (648, 86, 6, PALETTE["tangerine"], "d0"),
-        (718, 60, 7, PALETTE["butter"], "d1"),
-        (802, 82, 6, PALETTE["sage"], "d2"),
-        (686, 144, 8, PALETTE["blush"], "d3"),
-        (764, 134, 9, PALETTE["tangerine"], "d1"),
-        (830, 152, 6, PALETTE["butter"], "d0"),
-        (652, 198, 5, PALETTE["sage"], "d2"),
-        (742, 198, 7, PALETTE["blush"], "d3"),
-        (816, 206, 5, PALETTE["tangerine"], "d1"),
+    # Portrait center & orbiting AI constellation around avatar
+    cx, cy, r_avatar = 742, 124, 62
+    satellites = [
+        (cx - 88, cy - 38, 5.5, PALETTE["tangerine"], "d0"),
+        (cx + 88, cy - 42, 6.0, PALETTE["butter"], "d1"),
+        (cx + 94, cy + 36, 5.5, PALETTE["sage"], "d2"),
+        (cx - 84, cy + 44, 5.0, PALETTE["blush"], "d3"),
     ]
-    edges = [
-        (0, 1), (1, 2), (0, 3), (1, 4), (2, 4), (2, 5),
-        (3, 4), (4, 5), (3, 6), (3, 7), (4, 7), (5, 8), (6, 7), (7, 8),
-    ]
-    edge_svg = "".join(
-        f'<line x1="{nodes[a][0]}" y1="{nodes[a][1]}" x2="{nodes[b][0]}" y2="{nodes[b][1]}" '
-        f'stroke="{PALETTE["border"]}" stroke-width="1.3"/>'
-        for a, b in edges
+    sat_lines = "".join(
+        f'<line x1="{cx}" y1="{cy}" x2="{sx}" y2="{sy}" '
+        f'stroke="{sc}" stroke-opacity="0.35" stroke-width="1.2" stroke-dasharray="4 4" class="sat-line"/>'
+        for sx, sy, _, sc, _ in satellites
     )
-    node_svg = "".join(
-        f'<circle cx="{nx}" cy="{ny}" r="{nr + 5}" fill="{nc}" fill-opacity="0.14" class="node-{cls}"/>'
-        f'<circle cx="{nx}" cy="{ny}" r="{nr}" fill="{nc}" class="node-{cls}"/>'
-        for nx, ny, nr, nc, cls in nodes
+    sat_nodes = "".join(
+        f'<g class="node-{cls}">'
+        f'<circle cx="{sx}" cy="{sy}" r="{sr + 5}" fill="{sc}" fill-opacity="0.16"/>'
+        f'<circle cx="{sx}" cy="{sy}" r="{sr}" fill="{sc}"/>'
+        f"</g>"
+        for sx, sy, sr, sc, cls in satellites
     )
+
+    if avatar_uri:
+        portrait_svg = (
+            f'<clipPath id="hdr-avatar-clip"><circle cx="{cx}" cy="{cy}" r="{r_avatar}"/></clipPath>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r_avatar + 12}" fill="url(#hdr-glow)" class="avatar-halo"/>'
+            f'<g class="ring-cw">'
+            f'<circle cx="{cx}" cy="{cy}" r="{r_avatar + 18}" stroke="{PALETTE["border"]}" stroke-width="1.2" stroke-dasharray="6 6"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r_avatar + 9}" stroke="url(#hdr-grad)" stroke-width="3" stroke-dasharray="110 28 70 28" stroke-linecap="round"/>'
+            f"</g>"
+            f'<g class="ring-ccw">'
+            f'<circle cx="{cx}" cy="{cy}" r="{r_avatar + 26}" stroke="{PALETTE["tangerine"]}" stroke-opacity="0.28" stroke-width="1.2" stroke-dasharray="3 9"/>'
+            f"</g>"
+            f'<circle cx="{cx}" cy="{cy}" r="{r_avatar + 3}" fill="{PALETTE["bg"]}"/>'
+            f'<image href="{avatar_uri}" x="{cx - r_avatar}" y="{cy - r_avatar}" '
+            f'width="{r_avatar * 2}" height="{r_avatar * 2}" clip-path="url(#hdr-avatar-clip)" '
+            f'preserveAspectRatio="xMidYMid slice"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r_avatar}" stroke="url(#hdr-vignette)" stroke-width="4" fill="none"/>'
+        )
+    else:
+        portrait_svg = (
+            f'<circle cx="{cx}" cy="{cy}" r="{r_avatar}" fill="{PALETTE["surface_alt"]}" stroke="url(#hdr-grad)" stroke-width="3"/>'
+            f'<text x="{cx}" y="{cy + 10}" text-anchor="middle" class="display" font-size="32" fill="{PALETTE["tangerine"]}">SA</text>'
+        )
 
     roles = [
         ("AI Engineer", PALETTE["tangerine"], 36, 128),
@@ -725,63 +753,87 @@ def render_header(embedder: FontEmbedder, static: bool) -> str:
         ("GenAI & LLMs", PALETTE["blush"], 452, 124),
     ]
     role_pills = "".join(
-        f'<g transform="translate({rx}, 198)">'
-        f'<rect width="{rw}" height="28" rx="14" fill="{PALETTE["surface_alt"]}" stroke="{rc}" stroke-opacity="0.5"/>'
+        f'<g transform="translate({rx}, 202)" class="role-pill" style="animation-delay:{idx * 0.2:.1f}s">'
+        f'<rect width="{rw}" height="28" rx="14" fill="{PALETTE["surface_alt"]}" stroke="{rc}" stroke-opacity="0.55"/>'
         f'<circle cx="14" cy="14" r="3.5" fill="{rc}"/>'
         f'<text x="25" y="18" class="sans-sb" font-size="11.5" fill="{PALETTE["text"]}">{esc(rl)}</text>'
         f"</g>"
-        for rl, rc, rx, rw in roles
+        for idx, (rl, rc, rx, rw) in enumerate(roles)
     )
 
     body = (
         card_frame(w, h)
-        + f'<defs><linearGradient id="hdr-grad" x1="0%" y1="0%" x2="100%" y2="0%">'
+        + f"<defs>"
+        f'<linearGradient id="hdr-grad" x1="0%" y1="0%" x2="100%" y2="100%">'
         f'<stop offset="0%" stop-color="{PALETTE["tangerine"]}"/>'
         f'<stop offset="35%" stop-color="{PALETTE["butter"]}"/>'
         f'<stop offset="70%" stop-color="{PALETTE["sage"]}"/>'
         f'<stop offset="100%" stop-color="{PALETTE["blush"]}"/>'
-        f"</linearGradient></defs>"
-        f'<rect x="36" y="12" width="320" height="3" rx="1.5" fill="url(#hdr-grad)"/>'
-        + "".join(dots)
-        + f'<g class="orbit-ring" transform="translate(744,132)">'
-        f'<circle r="86" stroke="{PALETTE["border"]}" stroke-dasharray="5 7" stroke-width="1.2"/>'
-        f'<circle r="54" stroke="{PALETTE["tangerine"]}" stroke-opacity="0.28" stroke-dasharray="3 6" stroke-width="1"/>'
+        f"</linearGradient>"
+        f'<radialGradient id="hdr-glow" cx="50%" cy="50%" r="50%">'
+        f'<stop offset="55%" stop-color="{PALETTE["tangerine"]}" stop-opacity="0.28"/>'
+        f'<stop offset="100%" stop-color="{PALETTE["bg"]}" stop-opacity="0"/>'
+        f"</radialGradient>"
+        f'<radialGradient id="hdr-vignette" cx="50%" cy="50%" r="50%">'
+        f'<stop offset="82%" stop-color="{PALETTE["bg"]}" stop-opacity="0"/>'
+        f'<stop offset="100%" stop-color="{PALETTE["bg"]}" stop-opacity="0.65"/>'
+        f"</radialGradient>"
+        f'<clipPath id="hdr-bar-clip"><rect x="36" y="12" width="500" height="3" rx="1.5"/></clipPath>'
+        f"</defs>"
+        f'<rect x="36" y="12" width="500" height="3" rx="1.5" fill="url(#hdr-grad)"/>'
+        f'<g clip-path="url(#hdr-bar-clip)">'
+        f'<rect x="-120" y="12" width="120" height="3" fill="#FFFFFF" fill-opacity="0.55" class="beam-sweep"/>'
         f"</g>"
-        + edge_svg
-        + node_svg
+        + "".join(dots)
+        + sat_lines
+        + portrait_svg
+        + sat_nodes
         + f'<g transform="translate(36, 36)">'
-        f'<rect width="290" height="24" rx="12" fill="{PALETTE["surface_alt"]}" stroke="{PALETTE["sage"]}" stroke-opacity="0.45"/>'
+        f'<rect width="290" height="24" rx="12" fill="{PALETTE["surface_alt"]}" stroke="{PALETTE["sage"]}" stroke-opacity="0.5"/>'
         f'<circle cx="14" cy="12" r="4" fill="{PALETTE["sage"]}" class="pulse-dot"/>'
         f'<text x="26" y="15.5" class="mono-b" font-size="10" fill="{PALETTE["sage"]}" letter-spacing="0.6">AVAILABLE FOR AI &amp; DATA ROLES</text>'
         f"</g>"
-        + f'<text x="36" y="102" class="display" font-size="35" fill="{PALETTE["text"]}" letter-spacing="-0.5">{esc(PROFILE["name"])}</text>'
-        + f'<text x="36" y="129" class="mono-b" font-size="13.5" fill="{PALETTE["tangerine"]}">@{esc(PROFILE["username"])}</text>'
-        + f'<text x="128" y="129" class="sans" font-size="13.5" fill="{PALETTE["muted"]}">·  {esc(PROFILE["location"])}</text>'
-        + f'<text x="36" y="158" class="sans-sb" font-size="13.5" fill="{PALETTE["text_soft"]}">2025 {esc(PROFILE["degree"])}</text>'
-        + f'<text x="36" y="179" class="sans" font-size="12.5" fill="{PALETTE["muted"]}">{esc(PROFILE["college"])} ({esc(PROFILE["tenure"])})</text>'
+        + f'<text x="36" y="104" class="display" font-size="35" fill="{PALETTE["text"]}" letter-spacing="-0.5">{esc(PROFILE["name"])}</text>'
+        + f'<text x="36" y="131" class="mono-b" font-size="13.5" fill="{PALETTE["tangerine"]}">@{esc(PROFILE["username"])}</text>'
+        + f'<text x="128" y="131" class="sans" font-size="13.5" fill="{PALETTE["muted"]}">·  {esc(PROFILE["location"])}</text>'
+        + f'<text x="36" y="160" class="sans-sb" font-size="13.5" fill="{PALETTE["text_soft"]}">2025 {esc(PROFILE["degree"])}</text>'
+        + f'<text x="36" y="181" class="sans" font-size="12.5" fill="{PALETTE["muted"]}">{esc(PROFILE["college"])} ({esc(PROFILE["tenure"])})</text>'
         + role_pills
-        + f'<rect x="652" y="218" width="184" height="22" rx="11" fill="{PALETTE["bg"]}" stroke="{PALETTE["border"]}"/>'
-        + f'<text x="744" y="232.5" text-anchor="middle" class="mono" font-size="10" fill="{PALETTE["text_soft"]}">PYTHON · ML · GENAI · BI</text>'
+        + f'<rect x="650" y="218" width="184" height="24" rx="12" fill="{PALETTE["bg"]}" stroke="{PALETTE["border"]}"/>'
+        + f'<circle cx="664" cy="230" r="3" fill="{PALETTE["tangerine"]}" class="pulse-dot"/>'
+        + f'<text x="748" y="233.5" text-anchor="middle" class="mono-b" font-size="9.5" fill="{PALETTE["text_soft"]}">PYTHON · ML · GENAI · BI</text>'
     )
     css = (
-        "@keyframes pulseDot{0%,100%{opacity:1;transform:scale(1);}50%{opacity:.45;transform:scale(.82);}}"
+        "@keyframes pulseDot{0%,100%{opacity:1;transform:scale(1);}50%{opacity:.42;transform:scale(.8);}}"
         "@keyframes floatNode{0%,100%{transform:translateY(0px);}50%{transform:translateY(-4px);}}"
-        "@keyframes spinSlow{from{transform:translate(744px,132px) rotate(0deg);}to{transform:translate(744px,132px) rotate(360deg);}}"
+        f"@keyframes spinCW{{from{{transform:rotate(0deg);}}to{{transform:rotate(360deg);}}}}"
+        f"@keyframes spinCCW{{from{{transform:rotate(360deg);}}to{{transform:rotate(0deg);}}}}"
+        "@keyframes haloPulse{0%,100%{opacity:.85;transform:scale(1);}50%{opacity:1;transform:scale(1.04);}}"
+        "@keyframes beamSweep{0%{transform:translateX(0);}100%{transform:translateX(660px);}}"
+        "@keyframes dashFlow{to{stroke-dashoffset:-24;}}"
+        "@keyframes pillBreath{0%,100%{transform:translateY(0);}50%{transform:translateY(-1.5px);}}"
         ".pulse-dot{transform-box:fill-box;transform-origin:center;animation:pulseDot 2.2s ease-in-out infinite;}"
-        ".node-d0{animation:floatNode 3.6s ease-in-out infinite;}"
-        ".node-d1{animation:floatNode 4.2s ease-in-out .6s infinite;}"
-        ".node-d2{animation:floatNode 3.8s ease-in-out 1.2s infinite;}"
-        ".node-d3{animation:floatNode 4.5s ease-in-out 1.8s infinite;}"
-        ".orbit-ring{animation:spinSlow 36s linear infinite;}"
+        ".node-d0{animation:floatNode 3.4s ease-in-out infinite;}"
+        ".node-d1{animation:floatNode 4.0s ease-in-out .5s infinite;}"
+        ".node-d2{animation:floatNode 3.6s ease-in-out 1.1s infinite;}"
+        ".node-d3{animation:floatNode 4.3s ease-in-out 1.7s infinite;}"
+        f".ring-cw{{transform-origin:{cx}px {cy}px;animation:spinCW 18s linear infinite;}}"
+        f".ring-ccw{{transform-origin:{cx}px {cy}px;animation:spinCCW 28s linear infinite;}}"
+        f".avatar-halo{{transform-origin:{cx}px {cy}px;animation:haloPulse 3.6s ease-in-out infinite;}}"
+        ".beam-sweep{animation:beamSweep 3.8s ease-in-out infinite;}"
+        ".sat-line{animation:dashFlow 2.4s linear infinite;}"
+        ".role-pill{animation:pillBreath 4.2s ease-in-out infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "Someshwaran Arumugam Profile Header")
 
 
-def render_intro_chat(embedder: FontEmbedder, static: bool) -> str:
-    w, h = 900, 360
+def render_intro_chat(
+    avatar_uri: str, embedder: FontEmbedder, static: bool
+) -> str:
+    w, h = 900, 366
     exchanges = [
         {
-            "y": 64,
+            "y": 66,
             "q": "Who are you and what's your academic background?",
             "a1": "I'm Someshwaran Arumugam (@somesh-a), a 2025 B.Tech graduate in Artificial Intelligence",
             "a2": "and Data Science from Gnanamani College of Technology, Namakkal (2021–2025), based in Thanjavur.",
@@ -789,7 +841,7 @@ def render_intro_chat(embedder: FontEmbedder, static: bool) -> str:
             "delay": "0.1s",
         },
         {
-            "y": 152,
+            "y": 154,
             "q": "Which career roles and core tools do you focus on?",
             "a1": "Targeting AI Engineer, Data Scientist, and Data Analyst roles — combining Python, SQL, MySQL,",
             "a2": "ML/DL, NLP, Power BI, Tableau, Matplotlib, Seaborn, and Microsoft Azure AI services.",
@@ -797,7 +849,7 @@ def render_intro_chat(embedder: FontEmbedder, static: bool) -> str:
             "delay": "0.35s",
         },
         {
-            "y": 240,
+            "y": 242,
             "q": "What are you currently learning & building next?",
             "a1": "Diving deep into Generative AI, LLMs, AI Agents, cloud AI technologies, and end-to-end",
             "a2": "AI application development — turning datasets into reliable predictive systems & dashboards.",
@@ -806,26 +858,42 @@ def render_intro_chat(embedder: FontEmbedder, static: bool) -> str:
         },
     ]
 
+    clip_defs = "".join(
+        f'<clipPath id="chat-av-{i}"><circle cx="850" cy="{ex["y"] + 60}" r="15"/></clipPath>'
+        for i, ex in enumerate(exchanges)
+    )
+
     bubbles = []
-    for ex in exchanges:
+    for i, ex in enumerate(exchanges):
         y = ex["y"]
+        av_cy = y + 60
+        if avatar_uri:
+            av_svg = (
+                f'<circle cx="850" cy="{av_cy}" r="17" stroke="{ex["accent"]}" stroke-opacity="0.7" stroke-width="1.5" fill="{PALETTE["bg"]}"/>'
+                f'<image href="{avatar_uri}" x="835" y="{av_cy - 15}" width="30" height="30" clip-path="url(#chat-av-{i})" preserveAspectRatio="xMidYMid slice"/>'
+            )
+        else:
+            av_svg = (
+                f'<circle cx="850" cy="{av_cy}" r="16" fill="{PALETTE["surface_alt"]}" stroke="{ex["accent"]}" stroke-width="1.5"/>'
+                f'<text x="850" y="{av_cy + 4}" text-anchor="middle" class="mono-b" font-size="10" fill="{ex["accent"]}">SA</text>'
+            )
+
         bubbles.append(
             f'<g class="chat-msg" style="animation-delay:{ex["delay"]}">'
-            # Prompt bubble (left)
             f'<rect x="34" y="{y}" width="386" height="32" rx="14" fill="{PALETTE["surface_alt"]}" stroke="{PALETTE["border"]}"/>'
-            f'<circle cx="50" cy="{y + 16}" r="4" fill="{PALETTE["blush"]}"/>'
+            f'<circle cx="50" cy="{y + 16}" r="4" fill="{PALETTE["blush"]}" class="pulse-dot"/>'
             f'<text x="62" y="{y + 20}" class="sans-sb" font-size="11.5" fill="{PALETTE["text_soft"]}">{esc(ex["q"])}</text>'
-            # Reply bubble (right)
-            f'<rect x="242" y="{y + 38}" width="624" height="44" rx="14" fill="#181B21" stroke="{ex["accent"]}" stroke-opacity="0.45"/>'
-            f'<rect x="242" y="{y + 46}" width="3.5" height="28" rx="1.75" fill="{ex["accent"]}"/>'
-            f'<text x="258" y="{y + 56}" class="sans" font-size="11.8" fill="{PALETTE["text"]}">{esc(ex["a1"])}</text>'
-            f'<text x="258" y="{y + 73}" class="sans" font-size="11.8" fill="{PALETTE["text_soft"]}">{esc(ex["a2"])}</text>'
+            f'<rect x="206" y="{y + 38}" width="620" height="44" rx="14" fill="#181B21" stroke="{ex["accent"]}" stroke-opacity="0.48"/>'
+            f'<rect x="206" y="{y + 46}" width="3.5" height="28" rx="1.75" fill="{ex["accent"]}"/>'
+            f'<text x="222" y="{y + 56}" class="sans" font-size="11.6" fill="{PALETTE["text"]}">{esc(ex["a1"])}</text>'
+            f'<text x="222" y="{y + 73}" class="sans" font-size="11.6" fill="{PALETTE["text_soft"]}">{esc(ex["a2"])}</text>'
+            f"{av_svg}"
             f"</g>"
         )
 
     body = (
         card_frame(w, h, PALETTE["blush"])
-        # Top window chrome
+        + f"<defs>{clip_defs}</defs>"
         + f'<circle cx="38" cy="34" r="5" fill="{PALETTE["blush"]}"/>'
         + f'<circle cx="56" cy="34" r="5" fill="{PALETTE["butter"]}"/>'
         + f'<circle cx="74" cy="34" r="5" fill="{PALETTE["sage"]}"/>'
@@ -833,20 +901,20 @@ def render_intro_chat(embedder: FontEmbedder, static: bool) -> str:
         + f'<text x="866" y="38" text-anchor="end" class="mono" font-size="10.5" fill="{PALETTE["tangerine"]}">THANJAVUR, TN · INDIA</text>'
         + f'<line x1="28" y1="50" x2="872" y2="50" stroke="{PALETTE["border_soft"]}"/>'
         + "".join(bubbles)
-        # Bottom live typing bar
-        + f'<rect x="34" y="328" width="832" height="10" rx="5" fill="none"/>'
-        + f'<circle cx="46" cy="333" r="2.8" fill="{PALETTE["tangerine"]}" class="dot1"/>'
-        + f'<circle cx="57" cy="333" r="2.8" fill="{PALETTE["butter"]}" class="dot2"/>'
-        + f'<circle cx="68" cy="333" r="2.8" fill="{PALETTE["sage"]}" class="dot3"/>'
-        + f'<text x="82" y="336.5" class="mono" font-size="10" fill="{PALETTE["muted"]}">Currently exploring: Generative AI · LLMs · AI Agents · Cloud AI · AI App Dev</text>'
+        + f'<circle cx="46" cy="339" r="3" fill="{PALETTE["tangerine"]}" class="dot1"/>'
+        + f'<circle cx="57" cy="339" r="3" fill="{PALETTE["butter"]}" class="dot2"/>'
+        + f'<circle cx="68" cy="339" r="3" fill="{PALETTE["sage"]}" class="dot3"/>'
+        + f'<text x="82" y="342.5" class="mono" font-size="10" fill="{PALETTE["muted"]}">Currently exploring: Generative AI · LLMs · AI Agents · Cloud AI · AI App Dev</text>'
     )
     css = (
-        "@keyframes msgFloat{0%,100%{transform:translateY(0);}50%{transform:translateY(-1.5px);}}"
-        "@keyframes dotBounce{0%,80%,100%{opacity:.35;transform:translateY(0);}40%{opacity:1;transform:translateY(-2.5px);}}"
-        ".chat-msg{animation:msgFloat 6s ease-in-out infinite;}"
+        "@keyframes msgFloat{0%,100%{transform:translateY(0);}50%{transform:translateY(-2px);}}"
+        "@keyframes dotBounce{0%,80%,100%{opacity:.35;transform:translateY(0);}40%{opacity:1;transform:translateY(-3px);}}"
+        "@keyframes pulseDot{0%,100%{opacity:1;}50%{opacity:.45;}}"
+        ".chat-msg{animation:msgFloat 5.4s ease-in-out infinite;}"
         ".dot1{animation:dotBounce 1.4s ease-in-out infinite;}"
         ".dot2{animation:dotBounce 1.4s ease-in-out .2s infinite;}"
         ".dot3{animation:dotBounce 1.4s ease-in-out .4s infinite;}"
+        ".pulse-dot{animation:pulseDot 2.2s ease-in-out infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "Introduction Chat Card")
 
@@ -865,7 +933,7 @@ def render_tech_stack(
         ("BI, Cloud & Dev", PALETTE["sage"], 804),
     ]
     legend_svg = "".join(
-        f'<circle cx="{lx}" cy="38" r="4" fill="{lc}"/>'
+        f'<circle cx="{lx}" cy="38" r="4" fill="{lc}" class="pulse-dot"/>'
         f'<text x="{lx + 9}" y="41.5" class="sans-sb" font-size="10.5" fill="{PALETTE["text_soft"]}">{esc(ln)}</text>'
         for ln, lc, lx in categories
     )
@@ -885,12 +953,11 @@ def render_tech_stack(
         tx = start_x + col * (tile_w + gap_x)
         ty = start_y + row * (tile_h + gap_y)
         color = tool["color"]
-        delay = (row * 0.14 + col * 0.08) % 2.4
+        delay = (row * 0.18 + col * 0.11) % 3.0
         icon_svg = render_icon(tool["paths"], tx + 10, ty + 16, 20, color)
         label = tool["name"]
         if len(label) > 13 and " " in label:
             words = label.split(" ")
-            # Split nicely into two balanced lines
             best_split = min(
                 range(1, len(words)),
                 key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:]))),
@@ -908,7 +975,7 @@ def render_tech_stack(
             f'<g class="tech-tile" style="animation-delay:{delay:.2f}s">'
             f'<rect x="{tx}" y="{ty}" width="{tile_w}" height="{tile_h}" rx="10" '
             f'fill="{PALETTE["surface_alt"]}" stroke="{PALETTE["border"]}"/>'
-            f'<rect x="{tx}" y="{ty + 11}" width="2.5" height="30" rx="1.25" fill="{color}" fill-opacity="0.85"/>'
+            f'<rect x="{tx}" y="{ty + 11}" width="2.5" height="30" rx="1.25" fill="{color}" fill-opacity="0.9"/>'
             f"{icon_svg}"
             f"{text_svg}"
             f"</g>"
@@ -924,8 +991,10 @@ def render_tech_stack(
         + f'<text x="30" y="447" class="mono" font-size="9.5" fill="{PALETTE["muted"]}">Python · SQL · ML/DL · GenAI &amp; LLMs · Forecasting · Power BI &amp; Tableau · Azure AI &amp; AWS Basics · Git/GitHub</text>'
     )
     css = (
-        "@keyframes tileBreath{0%,100%{opacity:1;}50%{opacity:.82;}}"
-        ".tech-tile{animation:tileBreath 4.2s ease-in-out infinite;}"
+        "@keyframes tileWave{0%,100%{opacity:1;transform:translateY(0);}50%{opacity:.82;transform:translateY(-1.8px);}}"
+        "@keyframes pulseDot{0%,100%{opacity:1;}50%{opacity:.45;}}"
+        ".tech-tile{animation:tileWave 3.8s ease-in-out infinite;}"
+        ".pulse-dot{animation:pulseDot 2.2s ease-in-out infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "36-Tool Technology Stack")
 
@@ -942,7 +1011,6 @@ def render_github_stats(
         ("Public Repos", gh["public_repos"], PALETTE["butter"]),
         ("Followers", gh["followers"], PALETTE["sage"]),
     ]
-    # Gauge score purely visual based on activity scale
     circ = 2 * math.pi * 40
     ratio = min(1.0, max(0.22, gh["total_contributions"] / 400.0))
     dash_offset = circ * (1 - ratio)
@@ -951,7 +1019,7 @@ def render_github_stats(
     for i, (label, val, color) in enumerate(rows):
         ry = 76 + i * 28
         row_svg.append(
-            f'<g transform="translate(178, {ry})">'
+            f'<g transform="translate(178, {ry})" class="stat-row" style="animation-delay:{i * 0.14:.2f}s">'
             f'<rect width="234" height="23" rx="6" fill="{PALETTE["surface_alt"]}" stroke="{PALETTE["border_soft"]}"/>'
             f'<circle cx="12" cy="11.5" r="3.5" fill="{color}"/>'
             f'<text x="23" y="15" class="sans" font-size="11.5" fill="{PALETTE["text_soft"]}">{esc(label)}</text>'
@@ -965,8 +1033,8 @@ def render_github_stats(
         + f'<text x="26" y="57" class="mono" font-size="10" fill="{PALETTE["muted"]}">@{esc(gh["login"])} · Member since {esc(gh["created_year"])}</text>'
         + status_pill(414, 24, gh["is_sample"])
         + f'<line x1="26" y1="66" x2="414" y2="66" stroke="{PALETTE["border_soft"]}"/>'
-        # Left radial gauge
         + f'<g transform="translate(96, 154)">'
+        + f'<circle r="48" stroke="{PALETTE["tangerine"]}" stroke-opacity="0.22" stroke-dasharray="4 6" stroke-width="1.2" class="outer-spin"/>'
         + f'<circle r="40" stroke="{PALETTE["surface_alt"]}" stroke-width="9"/>'
         + f'<circle r="40" stroke="{PALETTE["tangerine"]}" stroke-width="9" stroke-linecap="round" '
         + f'stroke-dasharray="{circ:.2f}" stroke-dashoffset="{dash_offset:.2f}" transform="rotate(-90)" class="gauge-arc"/>'
@@ -979,8 +1047,12 @@ def render_github_stats(
     )
     css = (
         f"@keyframes drawGauge{{from{{stroke-dashoffset:{circ:.2f};}}to{{stroke-dashoffset:{dash_offset:.2f};}}}}"
+        "@keyframes spinSlow{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}"
+        "@keyframes rowPulse{0%,100%{opacity:1;}50%{opacity:.82;}}"
         "@keyframes pulseDot{0%,100%{opacity:1;}50%{opacity:.4;}}"
         ".gauge-arc{animation:drawGauge 1.2s ease-out both;}"
+        ".outer-spin{animation:spinSlow 22s linear infinite;}"
+        ".stat-row{animation:rowPulse 4s ease-in-out infinite;}"
         ".pulse-dot{animation:pulseDot 2.2s ease-in-out infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "GitHub Statistics")
@@ -1015,7 +1087,7 @@ def render_languages(
         lx = 26 + col * 198
         ly = 116 + row * 40
         rows.append(
-            f'<g transform="translate({lx}, {ly})">'
+            f'<g transform="translate({lx}, {ly})" class="lang-card" style="animation-delay:{i * 0.16:.2f}s">'
             f'<rect width="190" height="32" rx="8" fill="{PALETTE["surface_alt"]}" stroke="{PALETTE["border_soft"]}"/>'
             f'<circle cx="14" cy="16" r="4.5" fill="{lang["color"]}"/>'
             f'<text x="26" y="19.5" class="sans-sb" font-size="11" fill="{PALETTE["text"]}">{esc(lang["name"])}</text>'
@@ -1030,15 +1102,18 @@ def render_languages(
         + status_pill(414, 24, gh["is_sample"])
         + f'<line x1="26" y1="66" x2="414" y2="66" stroke="{PALETTE["border_soft"]}"/>'
         + f'<rect x="{bar_x}" y="{bar_y}" width="{bar_w}" height="{bar_h}" rx="7" fill="{PALETTE["surface_alt"]}"/>'
-        + "".join(segments)
+        + f'<g class="bar-reveal">{"".join(segments)}</g>'
         + "".join(rows)
         + f'<text x="26" y="236" class="mono" font-size="9.5" fill="{PALETTE["muted"]}">'
         + f'{"Sample language breakdown — set GITHUB_TOKEN for live repo bytes" if gh["is_sample"] else "Computed from GitHub GraphQL language byte sizes"}</text>'
     )
     css = (
-        "@keyframes segFade{from{opacity:.35;}to{opacity:1;}}"
+        "@keyframes barGrowX{from{transform:scaleX(.25);}to{transform:scaleX(1);}}"
+        "@keyframes segGlow{0%,100%{opacity:1;}50%{opacity:.78;}}"
         "@keyframes pulseDot{0%,100%{opacity:1;}50%{opacity:.4;}}"
-        ".lang-seg{animation:segFade .8s ease-out both;}"
+        ".bar-reveal{transform-box:fill-box;transform-origin:left center;animation:barGrowX 1s ease-out both;}"
+        ".lang-seg{animation:segGlow 3.6s ease-in-out infinite;}"
+        ".lang-card{animation:segGlow 4.2s ease-in-out infinite;}"
         ".pulse-dot{animation:pulseDot 2.2s ease-in-out infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "Language Distribution")
@@ -1052,18 +1127,16 @@ def render_streak(gh: dict[str, Any], embedder: FontEmbedder, static: bool) -> s
         + f'<text x="26" y="57" class="mono" font-size="10" fill="{PALETTE["muted"]}">365-day contribution cadence</text>'
         + status_pill(414, 24, gh["is_sample"])
         + f'<line x1="26" y1="66" x2="414" y2="66" stroke="{PALETTE["border_soft"]}"/>'
-        # Left box: Total
         + f'<rect x="26" y="82" width="120" height="114" rx="10" fill="{PALETTE["surface_alt"]}" stroke="{PALETTE["border_soft"]}"/>'
         + f'<text x="86" y="128" text-anchor="middle" class="display" font-size="24" fill="{PALETTE["sage"]}">{gh["total_contributions"]:,}</text>'
         + f'<text x="86" y="149" text-anchor="middle" class="sans-sb" font-size="11" fill="{PALETTE["text"]}">Total Contribs</text>'
         + f'<text x="86" y="168" text-anchor="middle" class="mono" font-size="9.5" fill="{PALETTE["muted"]}">Last 12 Months</text>'
-        # Center box: Current Streak
-        + f'<rect x="158" y="76" width="124" height="126" rx="12" fill="#181B22" stroke="{PALETTE["tangerine"]}" stroke-opacity="0.65"/>'
+        + f'<rect x="158" y="76" width="124" height="126" rx="12" fill="#181B22" stroke="{PALETTE["tangerine"]}" stroke-opacity="0.7"/>'
+        + f'<circle cx="220" cy="108" r="24" fill="{PALETTE["tangerine"]}" fill-opacity="0.12" class="ember-glow"/>'
         + f'<circle cx="220" cy="108" r="22" stroke="{PALETTE["tangerine"]}" stroke-width="2.5" stroke-dasharray="6 4" class="streak-ring"/>'
         + f'<text x="220" y="114" text-anchor="middle" class="display" font-size="22" fill="{PALETTE["tangerine"]}">{gh["current_streak"]}</text>'
         + f'<text x="220" y="152" text-anchor="middle" class="sans-b" font-size="11.5" fill="{PALETTE["text"]}">Current Streak</text>'
         + f'<text x="220" y="170" text-anchor="middle" class="mono" font-size="9" fill="{PALETTE["butter"]}">{esc(gh["current_streak_range"])}</text>'
-        # Right box: Longest
         + f'<rect x="294" y="82" width="120" height="114" rx="10" fill="{PALETTE["surface_alt"]}" stroke="{PALETTE["border_soft"]}"/>'
         + f'<text x="354" y="128" text-anchor="middle" class="display" font-size="24" fill="{PALETTE["butter"]}">{gh["longest_streak"]}</text>'
         + f'<text x="354" y="149" text-anchor="middle" class="sans-sb" font-size="11" fill="{PALETTE["text"]}">Longest Streak</text>'
@@ -1071,8 +1144,10 @@ def render_streak(gh: dict[str, Any], embedder: FontEmbedder, static: bool) -> s
     )
     css = (
         "@keyframes spinStreak{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}"
+        "@keyframes emberPulse{0%,100%{opacity:.5;transform:scale(.95);}50%{opacity:1;transform:scale(1.1);}}"
         "@keyframes pulseDot{0%,100%{opacity:1;}50%{opacity:.4;}}"
-        ".streak-ring{transform-box:fill-box;transform-origin:center;animation:spinStreak 16s linear infinite;}"
+        ".streak-ring{transform-box:fill-box;transform-origin:center;animation:spinStreak 14s linear infinite;}"
+        ".ember-glow{transform-box:fill-box;transform-origin:center;animation:emberPulse 2.6s ease-in-out infinite;}"
         ".pulse-dot{animation:pulseDot 2.2s ease-in-out infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "Contribution Streak")
@@ -1099,6 +1174,8 @@ def render_activity_ribbon(
 
     bars = []
     pts = []
+    peak_idx = counts.index(max(counts)) if counts else 0
+    peak_pt = (chart_x, chart_y - 10)
     for i, c in enumerate(counts):
         bx = chart_x + i * step
         bh = 4.0 if c == 0 else max(8.0, (c / max_c) * chart_h)
@@ -1115,11 +1192,19 @@ def render_activity_ribbon(
             col = PALETTE["sage"]
         bars.append(
             f'<rect x="{bx:.2f}" y="{by:.2f}" width="{bar_w:.2f}" height="{bh:.2f}" rx="1.5" '
-            f'fill="{col}" class="ribbon-bar" style="animation-delay:{(i % 15) * 0.04:.2f}s"/>'
+            f'fill="{col}" class="ribbon-bar" style="animation-delay:{(i % 20) * 0.06:.2f}s"/>'
         )
-        pts.append(f"{bx + bar_w / 2:.1f},{by - 4:.1f}")
+        px = bx + bar_w / 2
+        py = by - 4
+        pts.append(f"{px:.1f},{py:.1f}")
+        if i == peak_idx:
+            peak_pt = (px, py)
 
-    poly = f'<polyline points="{" ".join(pts)}" stroke="{PALETTE["sage"]}" stroke-width="1.6" stroke-opacity="0.7" fill="none"/>'
+    poly = (
+        f'<polyline points="{" ".join(pts)}" stroke="{PALETTE["sage"]}" stroke-width="1.6" '
+        f'stroke-opacity="0.8" stroke-dasharray="800" fill="none" class="trend-line"/>'
+        f'<circle cx="{peak_pt[0]:.1f}" cy="{peak_pt[1]:.1f}" r="4.5" fill="{PALETTE["blush"]}" class="pulse-dot"/>'
+    )
 
     body = (
         card_frame(w, h, PALETTE["blush"])
@@ -1135,10 +1220,12 @@ def render_activity_ribbon(
         + f'<text x="412" y="192" text-anchor="end" class="mono-b" font-size="10.5" fill="{PALETTE["butter"]}">Peak: {max(counts)}/day</text>'
     )
     css = (
-        "@keyframes barPulse{0%,100%{opacity:1;}50%{opacity:.78;}}"
-        "@keyframes pulseDot{0%,100%{opacity:1;}50%{opacity:.4;}}"
-        ".ribbon-bar{animation:barPulse 3.4s ease-in-out infinite;}"
-        ".pulse-dot{animation:pulseDot 2.2s ease-in-out infinite;}"
+        "@keyframes barWave{0%,100%{transform:scaleY(1);opacity:1;}50%{transform:scaleY(.84);opacity:.8;}}"
+        "@keyframes drawTrend{from{stroke-dashoffset:800;}to{stroke-dashoffset:0;}}"
+        "@keyframes pulseDot{0%,100%{opacity:1;transform:scale(1);}50%{opacity:.45;transform:scale(.82);}}"
+        ".ribbon-bar{transform-box:fill-box;transform-origin:bottom center;animation:barWave 3.2s ease-in-out infinite;}"
+        ".trend-line{animation:drawTrend 1.8s ease-out both;}"
+        ".pulse-dot{transform-box:fill-box;transform-origin:center;animation:pulseDot 2s ease-in-out infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "60-Day Activity Ribbon")
 
@@ -1173,14 +1260,15 @@ def render_tetris(gh: dict[str, Any], embedder: FontEmbedder, static: bool) -> s
     for wi, wk in enumerate(weeks):
         for day in wk.get("contributionDays", []):
             wd = int(day.get("weekday", 0))
+            cnt = int(day.get("contributionCount", 0))
             cx = grid_x + wi * (cell + gap)
             cy = grid_y + wd * (cell + gap)
-            col = level_color(int(day.get("contributionCount", 0)))
+            col = level_color(cnt)
+            cls = ' class="peak-cell"' if cnt >= max_day * 0.75 and cnt > 0 else ""
             cells.append(
-                f'<rect x="{cx}" y="{cy}" width="{cell}" height="{cell}" rx="3" fill="{col}"/>'
+                f'<rect x="{cx}" y="{cy}" width="{cell}" height="{cell}" rx="3" fill="{col}"{cls}/>'
             )
 
-    # Animated Tetris falling tetromino blocks overlay
     def tetromino(blocks: list[tuple[int, int]], ox: int, oy: int, color: str, cls: str) -> str:
         rects = "".join(
             f'<rect x="{ox + bx * (cell + gap)}" y="{oy + by * (cell + gap)}" '
@@ -1190,10 +1278,11 @@ def render_tetris(gh: dict[str, Any], embedder: FontEmbedder, static: bool) -> s
         return f'<g class="{cls}">{rects}</g>'
 
     tetrominos = (
-        tetromino([(0, 0), (1, 0), (2, 0), (1, 1)], grid_x + 8 * 16, grid_y - 28, PALETTE["blush"], "tet-a")
-        + tetromino([(0, 0), (0, 1), (1, 1), (1, 2)], grid_x + 21 * 16, grid_y - 34, PALETTE["sage"], "tet-b")
-        + tetromino([(0, 0), (1, 0), (0, 1), (1, 1)], grid_x + 34 * 16, grid_y - 26, PALETTE["butter"], "tet-c")
-        + tetromino([(0, 0), (0, 1), (0, 2), (1, 2)], grid_x + 45 * 16, grid_y - 34, PALETTE["tangerine"], "tet-d")
+        tetromino([(0, 0), (1, 0), (2, 0), (1, 1)], grid_x + 7 * 16, grid_y - 26, PALETTE["blush"], "tet-a")
+        + tetromino([(0, 0), (0, 1), (1, 1), (1, 2)], grid_x + 19 * 16, grid_y - 32, PALETTE["sage"], "tet-b")
+        + tetromino([(0, 0), (1, 0), (0, 1), (1, 1)], grid_x + 31 * 16, grid_y - 24, PALETTE["butter"], "tet-c")
+        + tetromino([(0, 0), (0, 1), (0, 2), (1, 2)], grid_x + 43 * 16, grid_y - 32, PALETTE["tangerine"], "tet-d")
+        + tetromino([(0, 0), (1, 0), (2, 0), (3, 0)], grid_x + 48 * 16, grid_y - 18, PALETTE["butter"], "tet-a")
     )
 
     legend_colors = ["#1B1E25", PALETTE["sage"], PALETTE["butter"], PALETTE["tangerine"], PALETTE["blush"]]
@@ -1216,13 +1305,15 @@ def render_tetris(gh: dict[str, Any], embedder: FontEmbedder, static: bool) -> s
         + f'<text x="832" y="218" class="mono" font-size="9.5" fill="{PALETTE["muted"]}">More</text>'
     )
     css = (
-        "@keyframes dropA{0%{transform:translateY(0);opacity:0;}15%{opacity:.95;}80%{transform:translateY(46px);opacity:.95;}100%{transform:translateY(46px);opacity:0;}}"
-        "@keyframes dropB{0%{transform:translateY(0);opacity:0;}15%{opacity:.95;}80%{transform:translateY(62px);opacity:.95;}100%{transform:translateY(62px);opacity:0;}}"
+        "@keyframes dropA{0%{transform:translateY(0);opacity:0;}15%{opacity:.95;}80%{transform:translateY(48px);opacity:.95;}100%{transform:translateY(48px);opacity:0;}}"
+        "@keyframes dropB{0%{transform:translateY(0);opacity:0;}15%{opacity:.95;}80%{transform:translateY(64px);opacity:.95;}100%{transform:translateY(64px);opacity:0;}}"
+        "@keyframes peakPulse{0%,100%{opacity:1;}50%{opacity:.6;}}"
         "@keyframes pulseDot{0%,100%{opacity:1;}50%{opacity:.4;}}"
-        ".tet-a{animation:dropA 4.5s ease-in infinite;}"
-        ".tet-b{animation:dropB 5.2s ease-in 1.1s infinite;}"
-        ".tet-c{animation:dropA 4.8s ease-in 2.0s infinite;}"
-        ".tet-d{animation:dropB 5.4s ease-in 2.8s infinite;}"
+        ".tet-a{animation:dropA 4.4s ease-in infinite;}"
+        ".tet-b{animation:dropB 5.1s ease-in 1.0s infinite;}"
+        ".tet-c{animation:dropA 4.7s ease-in 1.9s infinite;}"
+        ".tet-d{animation:dropB 5.3s ease-in 2.7s infinite;}"
+        ".peak-cell{animation:peakPulse 2.6s ease-in-out infinite;}"
         ".pulse-dot{animation:pulseDot 2.2s ease-in-out infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "Contribution Tetris Calendar")
@@ -1248,24 +1339,24 @@ def render_trophies(embedder: FontEmbedder, static: bool) -> str:
 
         if item["kind"] == "medal":
             emblem = (
-                f'<circle cx="{tx + 24}" cy="{ty + 28}" r="11" fill="{c}" fill-opacity="0.18" stroke="{c}" stroke-width="1.5"/>'
+                f'<circle cx="{tx + 24}" cy="{ty + 28}" r="11" fill="{c}" fill-opacity="0.18" stroke="{c}" stroke-width="1.5" class="emblem-pulse"/>'
                 f'<path d="M{tx + 20} {ty + 28}l3 3 5-6" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
             )
         elif item["kind"] == "trophy":
             emblem = (
-                f'<rect x="{tx + 13}" y="{ty + 17}" width="22" height="22" rx="6" fill="{c}" fill-opacity="0.18" stroke="{c}" stroke-width="1.4"/>'
+                f'<rect x="{tx + 13}" y="{ty + 17}" width="22" height="22" rx="6" fill="{c}" fill-opacity="0.18" stroke="{c}" stroke-width="1.4" class="emblem-pulse"/>'
                 f'<path d="M{tx + 19} {ty + 23}h10v4a5 5 0 0 1-10 0v-4zm5 9v4m-3.5 0h7" stroke="{c}" stroke-width="1.5" stroke-linecap="round"/>'
             )
         else:
             emblem = (
-                f'<rect x="{tx + 13}" y="{ty + 17}" width="22" height="22" rx="6" fill="{c}" fill-opacity="0.18" stroke="{c}" stroke-width="1.4"/>'
+                f'<rect x="{tx + 13}" y="{ty + 17}" width="22" height="22" rx="6" fill="{c}" fill-opacity="0.18" stroke="{c}" stroke-width="1.4" class="emblem-pulse"/>'
                 f'<path d="M{tx + 18} {ty + 24}h12M{tx + 18} {ty + 28}h12M{tx + 18} {ty + 32}h8" stroke="{c}" stroke-width="1.5" stroke-linecap="round"/>'
             )
 
         cards.append(
-            f'<g class="trophy-card" style="animation-delay:{idx * 0.12:.2f}s">'
+            f'<g class="trophy-card" style="animation-delay:{idx * 0.14:.2f}s">'
             f'<rect x="{tx}" y="{ty}" width="{tile_w}" height="{tile_h}" rx="10" fill="{PALETTE["surface_alt"]}" stroke="{PALETTE["border"]}"/>'
-            f'<rect x="{tx}" y="{ty}" width="{tile_w}" height="3" rx="1.5" fill="{c}" fill-opacity="0.75"/>'
+            f'<rect x="{tx}" y="{ty}" width="{tile_w}" height="3" rx="1.5" fill="{c}" fill-opacity="0.8"/>'
             f"{emblem}"
             f'<text x="{tx + 44}" y="{ty + 26}" class="mono-b" font-size="9.5" fill="{c}" letter-spacing="0.6">{esc(item["badge"])}</text>'
             f'<text x="{tx + 14}" y="{ty + 57}" class="sans-b" font-size="13" fill="{PALETTE["text"]}">{esc(item["title"])}</text>'
@@ -1275,15 +1366,21 @@ def render_trophies(embedder: FontEmbedder, static: bool) -> str:
 
     body = (
         card_frame(w, h, PALETTE["butter"])
+        + '<defs><clipPath id="trophy-clip"><rect x="28" y="74" width="844" height="196" rx="10"/></clipPath></defs>'
         + f'<text x="30" y="42" class="display" font-size="18" fill="{PALETTE["text"]}">Trophy Cabinet</text>'
         + f'<text x="178" y="42" class="mono-b" font-size="10.5" fill="{PALETTE["butter"]}">VERIFIED AWARDS &amp; CERTIFICATIONS</text>'
         + f'<text x="870" y="42" text-anchor="end" class="mono" font-size="10" fill="{PALETTE["sage"]}">4 AWARDS · 4 CERTIFICATIONS</text>'
         + f'<line x1="28" y1="58" x2="872" y2="58" stroke="{PALETTE["border_soft"]}"/>'
         + "".join(cards)
+        + '<g clip-path="url(#trophy-clip)"><rect x="-160" y="70" width="90" height="210" fill="#FFFFFF" fill-opacity="0.04" transform="skewX(-18)" class="shine-sweep"/></g>'
     )
     css = (
-        "@keyframes trophyGlow{0%,100%{opacity:1;}50%{opacity:.85;}}"
+        "@keyframes trophyGlow{0%,100%{opacity:1;}50%{opacity:.84;}}"
+        "@keyframes shineSweep{0%{transform:translateX(0) skewX(-18deg);}100%{transform:translateX(1160px) skewX(-18deg);}}"
+        "@keyframes emblemPulse{0%,100%{stroke-opacity:1;}50%{stroke-opacity:.45;}}"
         ".trophy-card{animation:trophyGlow 4s ease-in-out infinite;}"
+        ".shine-sweep{animation:shineSweep 5.5s ease-in-out infinite;}"
+        ".emblem-pulse{animation:emblemPulse 2.8s ease-in-out infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "Trophy Cabinet")
 
@@ -1325,7 +1422,7 @@ def render_achievements(
             f'<text x="260" y="23" text-anchor="end" class="mono-b" font-size="11.5" fill="{color}">{val:,} {esc(unit)}</text>'
             f'<rect x="14" y="34" width="246" height="6" rx="3" fill="{PALETTE["bg"]}"/>'
             + (
-                f'<rect x="14" y="34" width="{fill_w:.1f}" height="6" rx="3" fill="{color}" class="ach-bar"/>'
+                f'<rect x="14" y="34" width="{fill_w:.1f}" height="6" rx="3" fill="{color}" class="ach-bar" style="animation-delay:{idx * 0.1:.1f}s"/>'
                 if fill_w > 0
                 else ""
             )
@@ -1344,9 +1441,9 @@ def render_achievements(
     )
     css = (
         "@keyframes pulseDot{0%,100%{opacity:1;}50%{opacity:.4;}}"
-        "@keyframes barGrow{from{opacity:.3;}to{opacity:1;}}"
+        "@keyframes barGrow{from{transform:scaleX(.2);}to{transform:scaleX(1);}}"
         ".pulse-dot{animation:pulseDot 2.2s ease-in-out infinite;}"
-        ".ach-bar{animation:barGrow .9s ease-out both;}"
+        ".ach-bar{transform-box:fill-box;transform-origin:left center;animation:barGrow 1s ease-out both;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "GitHub Achievements")
 
@@ -1373,18 +1470,26 @@ def render_competitive_card(
 
     body = (
         card_frame(w, h, c)
+        + f'<circle cx="39" cy="39" r="16" fill="{c}" fill-opacity="0.12" class="cp-halo"/>'
         + icon_svg
-        + f'<text x="58" y="40" class="display" font-size="15.5" fill="{PALETTE["text"]}">{esc(cp["name"])}</text>'
-        + f'<text x="58" y="55" class="mono" font-size="9.5" fill="{PALETTE["muted"]}">{esc(cp["placeholder_url"])}</text>'
+        + f'<text x="62" y="40" class="display" font-size="15.5" fill="{PALETTE["text"]}">{esc(cp["name"])}</text>'
+        + f'<text x="62" y="55" class="mono" font-size="9.5" fill="{PALETTE["muted"]}">{esc(cp["placeholder_url"])}</text>'
         + f'<rect x="268" y="25" width="146" height="22" rx="11" fill="{PALETTE["surface_alt"]}" stroke="{c}" stroke-opacity="0.5"/>'
-        + f'<text x="341" y="39" text-anchor="middle" class="mono-b" font-size="9" fill="{c}">PLACEHOLDER · PENDING</text>'
+        + f'<circle cx="279" cy="36" r="3" fill="{c}" class="pulse-dot"/>'
+        + f'<text x="346" y="39" text-anchor="middle" class="mono-b" font-size="9" fill="{c}">PLACEHOLDER · PENDING</text>'
         + "".join(stat_boxes)
+    )
+    css = (
+        "@keyframes cpHalo{0%,100%{opacity:.55;transform:scale(.95);}50%{opacity:1;transform:scale(1.08);}}"
+        "@keyframes pulseDot{0%,100%{opacity:1;}50%{opacity:.4;}}"
+        ".cp-halo{transform-box:fill-box;transform-origin:center;animation:cpHalo 3s ease-in-out infinite;}"
+        ".pulse-dot{animation:pulseDot 2.2s ease-in-out infinite;}"
     )
     return wrap_svg(
         w,
         h,
         body,
-        "",
+        css,
         embedder,
         static,
         f"{cp['name']} Competitive Programming Card (Placeholder)",
@@ -1397,33 +1502,33 @@ def render_project_card(
     w, h = 440, 236
     c = proj["accent"]
 
-    # Mini animated visual motif on the top right
     if proj["visual"] == "bars":
         visual = (
-            f'<rect x="336" y="44" width="10" height="26" rx="2" fill="{c}" fill-opacity="0.45"/>'
-            f'<rect x="351" y="32" width="10" height="38" rx="2" fill="{c}" fill-opacity="0.7"/>'
-            f'<rect x="366" y="24" width="10" height="46" rx="2" fill="{c}"/>'
-            f'<rect x="381" y="38" width="10" height="32" rx="2" fill="{c}" fill-opacity="0.6"/>'
-            f'<rect x="396" y="28" width="10" height="42" rx="2" fill="{c}" fill-opacity="0.85"/>'
+            f'<rect x="336" y="44" width="10" height="26" rx="2" fill="{c}" fill-opacity="0.45" class="pbar" style="animation-delay:0s"/>'
+            f'<rect x="351" y="32" width="10" height="38" rx="2" fill="{c}" fill-opacity="0.7" class="pbar" style="animation-delay:.2s"/>'
+            f'<rect x="366" y="24" width="10" height="46" rx="2" fill="{c}" class="pbar" style="animation-delay:.4s"/>'
+            f'<rect x="381" y="38" width="10" height="32" rx="2" fill="{c}" fill-opacity="0.6" class="pbar" style="animation-delay:.6s"/>'
+            f'<rect x="396" y="28" width="10" height="42" rx="2" fill="{c}" fill-opacity="0.85" class="pbar" style="animation-delay:.8s"/>'
         )
     elif proj["visual"] == "tree":
         visual = (
             f'<line x1="371" y1="32" x2="349" y2="56" stroke="{c}" stroke-width="1.6" stroke-opacity="0.7"/>'
             f'<line x1="371" y1="32" x2="393" y2="56" stroke="{c}" stroke-width="1.6" stroke-opacity="0.7"/>'
-            f'<circle cx="371" cy="30" r="7" fill="{c}"/>'
-            f'<circle cx="349" cy="58" r="6" fill="{c}" fill-opacity="0.75"/>'
-            f'<circle cx="393" cy="58" r="6" fill="{c}" fill-opacity="0.5"/>'
+            f'<circle cx="371" cy="30" r="7" fill="{c}" class="pnode"/>'
+            f'<circle cx="349" cy="58" r="6" fill="{c}" fill-opacity="0.75" class="pnode" style="animation-delay:.5s"/>'
+            f'<circle cx="393" cy="58" r="6" fill="{c}" fill-opacity="0.55" class="pnode" style="animation-delay:1s"/>'
         )
     elif proj["visual"] == "forecast":
         visual = (
-            f'<polyline points="334,64 352,50 368,54 384,36 406,26" stroke="{c}" stroke-width="2.4" fill="none" stroke-linecap="round" class="proj-line"/>'
-            f'<circle cx="406" cy="26" r="4" fill="{c}"/>'
+            f'<polyline points="334,64 352,50 368,54 384,36 406,26" stroke="{c}" stroke-width="2.4" stroke-dasharray="140" fill="none" stroke-linecap="round" class="proj-line"/>'
+            f'<circle cx="406" cy="26" r="4.5" fill="{c}" class="pnode"/>'
         )
     else:
         visual = (
             f'<circle cx="374" cy="46" r="22" stroke="{c}" stroke-opacity="0.35" stroke-width="1.3"/>'
             f'<circle cx="374" cy="46" r="13" stroke="{c}" stroke-opacity="0.55" stroke-width="1.3"/>'
-            f'<polygon points="374,26 392,44 380,62 358,52" fill="{c}" fill-opacity="0.32" stroke="{c}" stroke-width="1.4"/>'
+            f'<polygon points="374,26 392,44 380,62 358,52" fill="{c}" fill-opacity="0.32" stroke="{c}" stroke-width="1.4" class="pradar"/>'
+            f'<line x1="374" y1="46" x2="374" y2="24" stroke="{c}" stroke-width="1.6" class="radar-sweep"/>'
         )
 
     summary_lines = "".join(
@@ -1455,8 +1560,15 @@ def render_project_card(
         + "".join(pills)
     )
     css = (
-        "@keyframes linePulse{0%,100%{stroke-opacity:1;}50%{stroke-opacity:.5;}}"
-        ".proj-line{animation:linePulse 2.8s ease-in-out infinite;}"
+        "@keyframes pbarWave{0%,100%{transform:scaleY(1);}50%{transform:scaleY(.62);}}"
+        "@keyframes pnodePulse{0%,100%{transform:scale(1);opacity:1;}50%{transform:scale(1.22);opacity:.72;}}"
+        "@keyframes drawForecast{0%{stroke-dashoffset:140;}50%,100%{stroke-dashoffset:0;}}"
+        "@keyframes radarSpin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}"
+        ".pbar{transform-box:fill-box;transform-origin:bottom center;animation:pbarWave 2.4s ease-in-out infinite;}"
+        ".pnode{transform-box:fill-box;transform-origin:center;animation:pnodePulse 2.4s ease-in-out infinite;}"
+        ".proj-line{animation:drawForecast 3.4s ease-in-out infinite;}"
+        ".pradar{transform-box:fill-box;transform-origin:center;animation:pnodePulse 3s ease-in-out infinite;}"
+        ".radar-sweep{transform-origin:374px 46px;animation:radarSpin 4.5s linear infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, proj["title"])
 
@@ -1471,15 +1583,17 @@ def render_socials(
         ("linkedin", "LinkedIn", "in/somesh-waran-a-a34457273", PALETTE["butter"], 600),
     ]
     cards = []
-    for key, title, handle, color, x in contacts:
+    for idx, (key, title, handle, color, x) in enumerate(contacts):
         icon_paths = icons_data["platforms"][key]["paths"]
         icon_svg = render_icon(icon_paths, x + 16, 76, 22, color)
         cards.append(
+            f'<g class="social-pill" style="animation-delay:{idx * 0.25:.2f}s">'
             f'<rect x="{x}" y="62" width="272" height="54" rx="10" fill="{PALETTE["surface_alt"]}" stroke="{PALETTE["border"]}"/>'
             f'<rect x="{x}" y="72" width="3" height="34" rx="1.5" fill="{color}"/>'
             f"{icon_svg}"
             f'<text x="{x + 48}" y="83" class="mono-b" font-size="10" fill="{color}" letter-spacing="0.5">{esc(title.upper())}</text>'
             f'<text x="{x + 48}" y="102" class="sans-sb" font-size="11.5" fill="{PALETTE["text"]}">{esc(handle)}</text>'
+            f"</g>"
         )
 
     body = (
@@ -1488,28 +1602,45 @@ def render_socials(
         + f'<text x="870" y="42" text-anchor="end" class="mono" font-size="10" fill="{PALETTE["muted"]}">OPEN TO AI ENGINEER · DATA SCIENTIST · DATA ANALYST ROLES</text>'
         + "".join(cards)
     )
-    return wrap_svg(w, h, body, "", embedder, static, "Social Links and Contact")
+    css = (
+        "@keyframes socialFloat{0%,100%{transform:translateY(0);}50%{transform:translateY(-1.8px);}}"
+        ".social-pill{animation:socialFloat 4s ease-in-out infinite;}"
+    )
+    return wrap_svg(w, h, body, css, embedder, static, "Social Links and Contact")
 
 
 def render_footer(embedder: FontEmbedder, static: bool) -> str:
-    w, h = 900, 118
+    w, h = 900, 122
+    sparkles = [
+        (92, 34, PALETTE["tangerine"], "0s"),
+        (184, 52, PALETTE["butter"], ".6s"),
+        (722, 48, PALETTE["sage"], "1.1s"),
+        (816, 32, PALETTE["blush"], "1.6s"),
+    ]
+    spark_svg = "".join(
+        f'<circle cx="{sx}" cy="{sy}" r="2.2" fill="{sc}" class="twinkle" style="animation-delay:{sd}"/>'
+        for sx, sy, sc, sd in sparkles
+    )
     body = (
         f'<rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="16" fill="{PALETTE["bg"]}" stroke="{PALETTE["border"]}"/>'
         f'<defs><clipPath id="ftr-clip"><rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="15"/></clipPath></defs>'
         f'<g clip-path="url(#ftr-clip)">'
-        f'<path class="wave-a" d="M-60 76 Q 160 44 420 76 T 960 76 L 960 120 L -60 120 Z" fill="{PALETTE["tangerine"]}" fill-opacity="0.14"/>'
-        f'<path class="wave-b" d="M-60 86 Q 210 58 460 86 T 960 86 L 960 120 L -60 120 Z" fill="{PALETTE["sage"]}" fill-opacity="0.12"/>'
-        f'<path class="wave-c" d="M-60 95 Q 240 72 520 95 T 960 95 L 960 120 L -60 120 Z" fill="{PALETTE["blush"]}" fill-opacity="0.12"/>'
+        f'<path class="wave-a" d="M-60 76 Q 160 44 420 76 T 960 76 L 960 124 L -60 124 Z" fill="{PALETTE["tangerine"]}" fill-opacity="0.16"/>'
+        f'<path class="wave-b" d="M-60 88 Q 210 58 460 88 T 960 88 L 960 124 L -60 124 Z" fill="{PALETTE["sage"]}" fill-opacity="0.14"/>'
+        f'<path class="wave-c" d="M-60 98 Q 240 74 520 98 T 960 98 L 960 124 L -60 124 Z" fill="{PALETTE["blush"]}" fill-opacity="0.13"/>'
         f"</g>"
-        + f'<text x="450" y="44" text-anchor="middle" class="display" font-size="16" fill="{PALETTE["text"]}">{esc(PROFILE["name"])} · @{esc(PROFILE["username"])}</text>'
-        + f'<text x="450" y="67" text-anchor="middle" class="mono" font-size="11" fill="{PALETTE["butter"]}">Thanjavur, Tamil Nadu, India  ·  B.Tech AI &amp; Data Science (2025)</text>'
+        + spark_svg
+        + f'<text x="450" y="45" text-anchor="middle" class="display" font-size="16" fill="{PALETTE["text"]}">{esc(PROFILE["name"])} · @{esc(PROFILE["username"])}</text>'
+        + f'<text x="450" y="68" text-anchor="middle" class="mono" font-size="11" fill="{PALETTE["butter"]}">Thanjavur, Tamil Nadu, India  ·  B.Tech AI &amp; Data Science (2025)</text>'
     )
     css = (
-        "@keyframes waveSlideA{0%,100%{transform:translateX(0);}50%{transform:translateX(-18px);}}"
-        "@keyframes waveSlideB{0%,100%{transform:translateX(0);}50%{transform:translateX(18px);}}"
-        ".wave-a{animation:waveSlideA 8s ease-in-out infinite;}"
-        ".wave-b{animation:waveSlideB 10s ease-in-out infinite;}"
-        ".wave-c{animation:waveSlideA 12s ease-in-out infinite;}"
+        "@keyframes waveSlideA{0%,100%{transform:translateX(0);}50%{transform:translateX(-22px);}}"
+        "@keyframes waveSlideB{0%,100%{transform:translateX(0);}50%{transform:translateX(22px);}}"
+        "@keyframes twinkle{0%,100%{opacity:1;transform:scale(1);}50%{opacity:.25;transform:scale(.6);}}"
+        ".wave-a{animation:waveSlideA 7s ease-in-out infinite;}"
+        ".wave-b{animation:waveSlideB 9s ease-in-out infinite;}"
+        ".wave-c{animation:waveSlideA 11s ease-in-out infinite;}"
+        ".twinkle{transform-box:fill-box;transform-origin:center;animation:twinkle 2.8s ease-in-out infinite;}"
     )
     return wrap_svg(w, h, body, css, embedder, static, "Animated Profile Footer")
 
@@ -1533,12 +1664,13 @@ def main() -> int:
 
     CARDS_DIR.mkdir(parents=True, exist_ok=True)
     icons_data = load_icons()
+    avatar_uri = load_avatar_data_uri()
     embedder = FontEmbedder(FONTS_DIR)
     gh = fetch_github_data(args.user)
 
     outputs: dict[str, str] = {
-        "header.svg": render_header(embedder, args.static),
-        "intro-chat.svg": render_intro_chat(embedder, args.static),
+        "header.svg": render_header(avatar_uri, embedder, args.static),
+        "intro-chat.svg": render_intro_chat(avatar_uri, embedder, args.static),
         "tech-stack.svg": render_tech_stack(icons_data, embedder, args.static),
         "github-stats.svg": render_github_stats(gh, embedder, args.static),
         "languages.svg": render_languages(gh, embedder, args.static),
@@ -1563,7 +1695,8 @@ def main() -> int:
     mode = "STATIC=1" if args.static else "ANIMATED"
     source = f"SAMPLE ({gh['sample_reason']})" if gh["is_sample"] else "GITHUB GRAPHQL LIVE"
     fonts_msg = "embedded subset WOFF2" if embedder.available else "system font fallback"
-    print(f"Rendered {len(outputs)} cards to {CARDS_DIR} [{mode} | {source} | {fonts_msg}]")
+    avatar_msg = "avatar embedded" if avatar_uri else "avatar fallback"
+    print(f"Rendered {len(outputs)} cards to {CARDS_DIR} [{mode} | {source} | {fonts_msg} | {avatar_msg}]")
     return 0
 
 
